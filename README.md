@@ -268,7 +268,7 @@ database connections and wakes up with old code if resumed (`jobs` lists paused 
 | Prometheus | http://localhost:9090 | Metrics, under Status > Targets |
 | Grafana | http://localhost:3000 | "Order Platform" dashboard (admin / admin) |
 | LRA coordinator | http://localhost:8087/lra-coordinator | Open sagas, as JSON |
-| Keycloak | http://localhost:8084 | Sign-in (`docker compose --profile keycloak up -d` if you have none) |
+| Keycloak | http://localhost:8083 | Sign-in (`docker compose --profile keycloak up -d` if you have none) |
 
 ## Test it
 
@@ -681,7 +681,7 @@ the app can stop between a charge and recording it.
 ## Sign-in with Keycloak
 
 Keycloak signs users in, handles sign-up and passwords, and holds the roles. The app only checks
-the tokens Keycloak issues (`KEYCLOAK_ISSUER_URI`, default `http://localhost:8084/realms/order-platform`).
+the tokens Keycloak issues (`KEYCLOAK_ISSUER_URI`, default `http://localhost:8083/realms/order-platform`).
 
 - Import `ops/keycloak/order-platform-realm.json` into your Keycloak (Create realm, upload the
   file), or run `docker compose --profile keycloak up -d` where no Keycloak is running yet.
@@ -696,7 +696,7 @@ the tokens Keycloak issues (`KEYCLOAK_ISSUER_URI`, default `http://localhost:808
 ```bash
 TOKEN=$(curl -s -d grant_type=password -d client_id=order-platform-cli \
   -d username=alice.smith@example.com -d password=demo1234 \
-  http://localhost:8084/realms/order-platform/protocol/openid-connect/token | jq -r .access_token)
+  http://localhost:8083/realms/order-platform/protocol/openid-connect/token | jq -r .access_token)
 curl -H "Authorization: Bearer $TOKEN" http://localhost:9091/api/orders
 ```
 

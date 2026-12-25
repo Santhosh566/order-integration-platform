@@ -27,6 +27,8 @@
         <rest-assured.version>6.3.0</rest-assured.version>
         <!-- 1.x speaks a Docker API version that current Docker engines refuse -->
         <testcontainers.version>2.0.5</testcontainers.version>
+        <!-- The Spring AI line Camel 4.22.2 is built against, so camel-spring-ai-* components match -->
+        <spring-ai.version>2.0.1</spring-ai.version>
     </properties>
 
     <dependencyManagement>
@@ -35,6 +37,22 @@
                 <groupId>org.testcontainers</groupId>
                 <artifactId>testcontainers-bom</artifactId>
                 <version>${testcontainers.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+            <!-- camel-json-validator 4.22.2 (/api/orders/validated) is built for 2.0.1; spring-ai-client-chat would
+                 bring 3.0.1, which Camel fails on (NoSuchMethodError). In Spring AI only the optional
+                 StructuredOutputValidationAdvisor uses it, so do not use that advisor until the two agree. -->
+            <dependency>
+                <groupId>com.networknt</groupId>
+                <artifactId>json-schema-validator</artifactId>
+                <version>2.0.1</version>
+            </dependency>
+            <!-- Spring AI: versions for the model, vector store and memory starters added in later phases -->
+            <dependency>
+                <groupId>org.springframework.ai</groupId>
+                <artifactId>spring-ai-bom</artifactId>
+                <version>${spring-ai.version}</version>
                 <type>pom</type>
                 <scope>import</scope>
             </dependency>
@@ -99,6 +117,33 @@
             <groupId>org.postgresql</groupId>
             <artifactId>postgresql</artifactId>
             <scope>runtime</scope>
+        </dependency>
+
+        <!-- Spring AI (docs/SPRING_AI_PLAN.txt). Embeddings: all-MiniLM-L6-v2 run inside the app with ONNX
+             (384 numbers per text, no API key) -->
+        <dependency>
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-starter-model-transformers</artifactId>
+        </dependency>
+        <!-- Vector store on the same PostgreSQL (pgvector, table from V31) -->
+        <dependency>
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-starter-vector-store-pgvector</artifactId>
+        </dependency>
+        <!-- Chat model: Groq speaks the OpenAI API; the key lives in config/application.yml -->
+        <dependency>
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-starter-model-openai</artifactId>
+        </dependency>
+        <!-- Modular RAG: RetrievalAugmentationAdvisor, query transformers, document retriever -->
+        <dependency>
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-rag</artifactId>
+        </dependency>
+        <!-- Reads the policy Markdown files -->
+        <dependency>
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-markdown-document-reader</artifactId>
         </dependency>
 
         <!-- Camel JPA Starter (persist entities from a route) -->

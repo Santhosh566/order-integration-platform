@@ -54,8 +54,11 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @DirtiesContext
-@Import(IntegrationTestBase.TestJwtDecoder.class)
+@Import({IntegrationTestBase.TestJwtDecoder.class, IntegrationTestBase.TestChatModel.class})
 @TestPropertySource(properties = {
+        // The chat model is FakeChatModel, never Groq; policies are embedded only by the tests that need them
+        "spring.ai.model.chat=none",
+        "orders.ai.policies.index-on-startup=false",
         "spring.security.oauth2.resourceserver.jwt.issuer-uri=" + TestTokens.ISSUER,
         // Most tests follow an order to DELIVERED; DeliveryIT switches this off
         "orders.delivery.simulate=true",
@@ -87,7 +90,16 @@ abstract class IntegrationTestBase {
         }
     }
 
-    /** PostgreSQL 15 with PostGIS, as in compose.yaml */
+    /** A chat model that answers without calling any API (see FakeChatModel). */
+    @TestConfiguration
+    static class TestChatModel {
+        @Bean
+        FakeChatModel fakeChatModel() {
+            return new FakeChatModel();
+        }
+    }
+
+    /** PostgreSQL 15 with PostGIS and pgvector, as in compose.yaml */
     static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer(TestImages.POSTGRES);
     static final KafkaContainer KAFKA = new KafkaContainer("apache/kafka:3.7.0");
     static final GenericContainer<?> MAILPIT =

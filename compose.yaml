@@ -4,9 +4,11 @@ name: oip
 
 services:
   postgres:
-    # PostgreSQL 15 with PostGIS for driver positions and distances (V28). The same major version as before,
-    # so an existing data volume keeps working; the extension is created by the migration.
-    image: postgis/postgis:15-3.5-alpine
+    # PostgreSQL 15 with PostGIS for driver positions and distances (V28) and pgvector for Spring AI
+    # embeddings (V30). Built from ops/postgres on the same base image as before, so an existing data
+    # volume keeps working; the extensions are created by the migrations.
+    build: ops/postgres
+    image: oip/postgis-pgvector:15-3.5
     container_name: oip-postgres
     environment:
       POSTGRES_DB: orders
@@ -119,8 +121,8 @@ services:
       - oip-lra-data:/store
 
   # Sign-in for the app, with the order-platform realm imported:
-  # `docker compose --profile keycloak up -d`. Admin console at http://localhost:8084 (admin / admin).
-  # Port 8084 is what the app expects (KEYCLOAK_ISSUER_URI) and leaves 8080 free for other projects
+  # `docker compose --profile keycloak up -d`. Admin console at http://localhost:8083 (admin / admin).
+  # Port 8083 is what the app expects (KEYCLOAK_ISSUER_URI) and leaves 8080 free for other projects
   keycloak:
     image: quay.io/keycloak/keycloak:26.6.1
     container_name: oip-keycloak
@@ -130,7 +132,7 @@ services:
       KC_BOOTSTRAP_ADMIN_USERNAME: admin
       KC_BOOTSTRAP_ADMIN_PASSWORD: admin
     ports:
-      - "8084:8080"
+      - "8083:8080"
     volumes:
       - ./ops/keycloak/order-platform-realm.json:/opt/keycloak/data/import/order-platform-realm.json:ro
 

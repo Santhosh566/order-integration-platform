@@ -78,6 +78,8 @@ public class SecurityConfig {
                 // Views and clicks on shop banners: shoppers only, so staff browsing does not skew the counts
                 .requestMatchers(HttpMethod.POST, "/api/promotions/*/view", "/api/promotions/*/click").hasRole("CUSTOMER")
                 .requestMatchers("/api/delivery-ratings/**").hasRole("CUSTOMER")
+                // The AI assistant: people only, not other systems; each searches only the documents meant for them
+                .requestMatchers("/api/assistant/**").hasAnyRole("CUSTOMER", "DELIVERY", "ADMIN")
                 .anyRequest().authenticated())
             .oauth2ResourceServer(server -> server
                 .bearerTokenResolver(bearerTokenResolver())

@@ -41,6 +41,11 @@ public class ApiExceptionHandler {
         return reply(HttpStatus.SERVICE_UNAVAILABLE, "UNAVAILABLE", e.getMessage());
     }
 
+    @ExceptionHandler(com.example.orders.exception.AiUnavailableException.class)
+    public ResponseEntity<Map<String, String>> aiDown(com.example.orders.exception.AiUnavailableException e) {
+        return reply(HttpStatus.SERVICE_UNAVAILABLE, "AI_UNAVAILABLE", e.getMessage());
+    }
+
     @ExceptionHandler(org.springframework.web.multipart.MaxUploadSizeExceededException.class)
     public ResponseEntity<Map<String, String>> tooLarge(org.springframework.web.multipart.MaxUploadSizeExceededException e) {
         return reply(HttpStatus.CONTENT_TOO_LARGE, "TOO_LARGE", "The file is too large; uploads may be at most 30 MB (pictures 5 MB)");

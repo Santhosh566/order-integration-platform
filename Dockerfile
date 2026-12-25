@@ -38,12 +38,16 @@ COPY --from=build /build/extracted/application/ ./
 # India PIN code directory (places, coordinates) used for delivery estimates
 COPY pincode/ ./pincode/
 
-# Only these folders are written to: partner file inbox and generated invoices (mount volumes to keep them)
-RUN mkdir -p data/inbox data/invoices config && chown -R app:app data
+# Only these folders are written to: partner file inbox, generated invoices and the AI model caches
+# (mount volumes to keep them). The embedding model (~90 MB) and the PyTorch native library it uses
+# (~430 MB, from djl.ai) are downloaded on first use; a volume on data/ai-models and data/djl keeps them.
+RUN mkdir -p data/inbox data/invoices data/ai-models data/djl config && chown -R app:app data
 
 USER app
 
 ENV ORDERS_PIN_DIRECTORY_FILE=pincode/5c2f62fe-5afa-4119-a499-fec9d604d5bd.csv \
+    ORDERS_AI_MODEL_DIR=/app/data/ai-models \
+    DJL_CACHE_DIR=/app/data/djl \
     JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError"
 
 EXPOSE 9091

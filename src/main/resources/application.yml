@@ -23,7 +23,7 @@ spring:
       resourceserver:
         jwt:
           # The Keycloak realm that signs users in; its signing keys are fetched from here
-          issuer-uri: ${KEYCLOAK_ISSUER_URI:http://localhost:8084/realms/order-platform}
+          issuer-uri: ${KEYCLOAK_ISSUER_URI:http://localhost:8083/realms/order-platform}
   jpa:
     open-in-view: false
     hibernate:
@@ -49,6 +49,47 @@ spring:
   web:
     resources:
       add-mappings: false
+  # Spring AI (docs/SPRING_AI_PLAN.txt). Each kind of model is chosen here, so the OpenAI starter does not
+  # also create embedding, image, moderation and audio models next to the local embedding model.
+  ai:
+    model:
+      chat: openai
+      embedding: transformers
+      image: none
+      moderation: none
+      audio:
+        speech: none
+        transcription: none
+    # Chat: Groq, which speaks the OpenAI API. The key goes in config/application.yml (never committed):
+    #   spring.ai.openai.api-key: <key>
+    openai:
+      base-url: ${ORDERS_AI_BASE_URL:https://api.groq.com/openai/v1}
+      api-key: ${ORDERS_AI_API_KEY:no-key-configured}
+      chat:
+        # Groq shut llama-3.3-70b-versatile down on 2026-08-16 (free/developer keys); gpt-oss-120b is its replacement
+        model: ${ORDERS_AI_CHAT_MODEL:openai/gpt-oss-120b}
+        # gpt-oss thinks before it answers: keep that short, policy questions are simple look-ups
+        reasoning-effort: low
+        # Low: policy answers should be the same each time, not creative
+        temperature: 0.1
+        # The thinking counts towards this limit too, so it is higher than the ~600 a reply needs
+        max-tokens: 1500
+        timeout: 30s
+        max-retries: 1
+    # Embeddings: all-MiniLM-L6-v2 run inside the app (384 numbers per text). Downloaded once, then cached here
+    embedding:
+      transformer:
+        cache:
+          directory: ${ORDERS_AI_MODEL_DIR:${user.home}/.cache/oip-ai-models}
+    vectorstore:
+      pgvector:
+        # Flyway owns the table (V31)
+        initialize-schema: false
+        schema-validation: false
+        table-name: vector_store
+        dimensions: 384
+        index-type: hnsw
+        distance-type: cosine-distance
 
 # Management & Observability Endpoints (Actuator + Prometheus)
 management:
@@ -246,6 +287,20 @@ orders:
     host: ${ORDERS_MAIL_HOST:localhost}
     port: ${ORDERS_MAIL_PORT:1025}
     from: orders@example.com
+  # The AI assistant (docs/SPRING_AI_PLAN.txt). false: its endpoints answer 503, the rest of the shop is unaffected
+  ai:
+    enabled: ${ORDERS_AI_ENABLED:true}
+    policies:
+      # Policy documents (src/main/resources/ai/policies) are embedded into vector_store on start; unchanged
+      # files are skipped, so a restart costs nothing
+      index-on-startup: ${ORDERS_AI_INDEX_ON_STARTUP:true}
+      # Chunks given to the model per question, and how close in meaning a chunk must be (0..1) to count
+      top-k: 4
+      similarity-threshold: 0.45
+      # Translate the question to English and rewrite it for search before looking up (two short model calls)
+      transform-query: true
+      max-question-length: 500
+      questions-per-hour: 30
 
 # Kafka broker address used in route URIs
 kafka:
