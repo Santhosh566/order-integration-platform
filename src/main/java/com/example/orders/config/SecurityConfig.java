@@ -78,6 +78,10 @@ public class SecurityConfig {
                 // Views and clicks on shop banners: shoppers only, so staff browsing does not skew the counts
                 .requestMatchers(HttpMethod.POST, "/api/promotions/*/view", "/api/promotions/*/click").hasRole("CUSTOMER")
                 .requestMatchers("/api/delivery-ratings/**").hasRole("CUSTOMER")
+                // The support chat (Phase 3): customers only; each sees only their own chats (SupportChatService)
+                .requestMatchers("/api/stream/assistant/**").hasRole("CUSTOMER")
+                .requestMatchers("/api/assistant/chat", "/api/assistant/chats", "/api/assistant/chats/**",
+                        "/api/assistant/tickets").hasRole("CUSTOMER")
                 // The AI assistant: people only, not other systems; each searches only the documents meant for them
                 .requestMatchers("/api/assistant/**").hasAnyRole("CUSTOMER", "DELIVERY", "ADMIN")
                 .anyRequest().authenticated())

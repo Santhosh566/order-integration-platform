@@ -145,6 +145,11 @@
             <groupId>org.springframework.ai</groupId>
             <artifactId>spring-ai-markdown-document-reader</artifactId>
         </dependency>
+        <!-- Support chat memory: the last messages of each conversation, in PostgreSQL (table from V32) -->
+        <dependency>
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-starter-model-chat-memory-repository-jdbc</artifactId>
+        </dependency>
 
         <!-- Camel JPA Starter (persist entities from a route) -->
         <dependency>

@@ -70,6 +70,11 @@ spring:
         model: ${ORDERS_AI_CHAT_MODEL:openai/gpt-oss-120b}
         # gpt-oss thinks before it answers: keep that short, policy questions are simple look-ups
         reasoning-effort: low
+        # ...but do not send the thinking back. Spring AI replays it on the assistant message as "reasoning_content"
+        # in the request after a tool call, and Groq refuses that field (400 'reasoning_content' is unsupported).
+        # Brackets keep the underscore in the map key (relaxed binding would drop it).
+        extra-body:
+          "[include_reasoning]": false
         # Low: policy answers should be the same each time, not creative
         temperature: 0.1
         # The thinking counts towards this limit too, so it is higher than the ~600 a reply needs
@@ -90,6 +95,17 @@ spring:
         dimensions: 384
         index-type: hnsw
         distance-type: cosine-distance
+    # Support chat memory (V32): Flyway owns the table
+    chat:
+      memory:
+        repository:
+          jdbc:
+            initialize-schema: never
+    # Tool calls the model may make while answering one message; past this it gets a fixed reply
+    tools:
+      limits:
+        max-calls-per-tool-default: 3
+        max-total-tool-calls: 8
 
 # Management & Observability Endpoints (Actuator + Prometheus)
 management:
@@ -301,6 +317,15 @@ orders:
       transform-query: true
       max-question-length: 500
       questions-per-hour: 30
+    # The support chat (customers): answers from their orders, wallet and returns through tools, and from the
+    # policy documents; may propose a cancellation or a return, which the customer confirms
+    support:
+      max-message-length: 1000
+      messages-per-hour: 30
+      # Prompt + completion tokens per customer per day, every model call of every message counted
+      tokens-per-day: 200000
+      # Messages of the conversation sent to the model with each new message
+      memory-messages: 20
 
 # Kafka broker address used in route URIs
 kafka:

@@ -1,13 +1,11 @@
 package com.example.orders.ai.rag;
 
 import com.example.orders.ai.config.AiProperties;
+import com.example.orders.ai.usage.AiUsageService;
 import com.example.orders.exception.AiUnavailableException;
 import com.example.orders.exception.InvalidOrderException;
-import com.example.orders.exception.TooManyAttemptsException;
 import com.example.orders.model.Role;
 import com.example.orders.security.Viewer;
-import com.github.benmanes.caffeine.cache.Cache;
-import com.github.benmanes.caffeine.cache.Caffeine;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
@@ -20,13 +18,11 @@ import org.springframework.ai.vectorstore.filter.FilterExpressionBuilder;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Answers a question about the shop's policies from the policy documents (the "answering" half of RAG).
@@ -53,16 +49,13 @@ public class PolicyAssistant {
 
     private final ChatClient chatClient;
     private final AiProperties properties;
+    private final AiUsageService usage;
 
-    // Questions per user in the current hour, counted from their first question in it
-    private final Cache<String, AtomicInteger> questionsThisHour = Caffeine.newBuilder()
-            .maximumSize(100_000)
-            .expireAfterWrite(Duration.ofHours(1))
-            .build();
-
-    public PolicyAssistant(@Qualifier("policyChatClient") ChatClient chatClient, AiProperties properties) {
+    public PolicyAssistant(@Qualifier("policyChatClient") ChatClient chatClient, AiProperties properties,
+                           AiUsageService usage) {
         this.chatClient = chatClient;
         this.properties = properties;
+        this.usage = usage;
     }
 
     public PolicyAnswer ask(String question, Viewer viewer) {
@@ -77,10 +70,8 @@ public class PolicyAssistant {
         if (text.length() > maxLength) {
             throw new InvalidOrderException("A question can be at most " + maxLength + " characters");
         }
-        int perHour = properties.policies().questionsPerHour();
-        if (questionsThisHour.get(viewer.userId(), user -> new AtomicInteger()).incrementAndGet() > perHour) {
-            throw new TooManyAttemptsException("You have asked " + perHour + " questions in the last hour. Please try again later.");
-        }
+        // Counted in the database (ai_usage), so the limit holds across pods
+        usage.admit(viewer.userId(), AiUsageService.Feature.POLICY, properties.policies().questionsPerHour(), 0);
 
         ChatClientResponse response;
         try {
@@ -92,6 +83,9 @@ public class PolicyAssistant {
         } catch (RuntimeException e) {
             log.warn("[AI] Policy question failed for user {}: {}", viewer.userId(), e.toString());
             throw new AiUnavailableException("The assistant cannot answer right now. Please try again in a moment.", e);
+        }
+        if (response.chatResponse() != null) {
+            usage.record(viewer.userId(), AiUsageService.Feature.POLICY, response.chatResponse().getMetadata().getUsage());
         }
         List<Document> passages = passages(response.context());
         String answer = response.chatResponse() == null ? null : response.chatResponse().getResult().getOutput().getText();
@@ -114,7 +108,7 @@ public class PolicyAssistant {
         return new ArrayList<>(audiences);
     }
 
-    static Filter.Expression searchFilter(Viewer viewer) {
+    public static Filter.Expression searchFilter(Viewer viewer) {
         var where = new FilterExpressionBuilder();
         return where.and(where.eq("type", PolicyIndexer.TYPE), where.in("audience", audiences(viewer))).build();
     }

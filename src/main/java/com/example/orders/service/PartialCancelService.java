@@ -104,46 +104,12 @@ public class PartialCancelService {
         if (orderId == null || orderAccess.findVisible(orderId) == null) {
             throw new OrderNotFoundException(orderId);
         }
-        if (request == null || request.items() == null || request.items().isEmpty()) {
-            throw new InvalidOrderException("Choose at least one item to cancel");
-        }
+        Map<String, Integer> wanted = wanted(request);
         String reason = reason(request.reason());
 
-        Map<String, Integer> wanted = new LinkedHashMap<>();
-        for (CancelLine line : request.items()) {
-            if (line == null || line.sku() == null || line.quantity() == null || line.quantity() < 1) {
-                throw new InvalidOrderException("Every cancelled item needs a sku and a quantity of at least 1");
-            }
-            wanted.merge(line.sku(), line.quantity(), Integer::sum);
-        }
-
         Order order = orderStateService.lock(orderId, expectedVersion);
-        if (!CANCELLABLE_IN_PART.contains(order.getStatus())) {
-            throw new InvalidOrderStateException(order.getStatus().isCancellable()
-                    ? "Order " + orderId + " is still being processed. Try again in a minute."
-                    : "Order " + orderId + " is " + order.getStatus()
-                            + ": items can only be cancelled before it leaves the warehouse");
-        }
-
-        // The same SKU can be on several lines; units come off them in order
-        Map<OrderItem, Integer> picked = new LinkedHashMap<>();
-        wanted.forEach((sku, quantity) -> {
-            int left = quantity;
-            for (OrderItem line : order.getItems()) {
-                if (left == 0 || !line.getSku().equals(sku)) {
-                    continue;
-                }
-                int now = Math.min(line.getActiveQuantity(), left);
-                if (now > 0) {
-                    picked.put(line, now);
-                    left -= now;
-                }
-            }
-            if (left > 0) {
-                throw new InvalidOrderException("Only " + (quantity - left) + " of " + sku
-                        + " on order " + orderId + " can still be cancelled");
-            }
-        });
+        requireCancellableInPart(order);
+        Map<OrderItem, Integer> picked = pick(order, wanted);
 
         int unitsLeft = order.getItems().stream().mapToInt(OrderItem::getActiveQuantity).sum()
                 - picked.values().stream().mapToInt(Integer::intValue).sum();
@@ -203,6 +169,102 @@ public class PartialCancelService {
         log.info("[PARTIAL CANCEL] {} cancelled {} from order {}: credit note {} for {} {}{}", actor, describe(picked),
                 orderId, saved.getNumber(), order.getCurrency(), saved.getTotal(), refunded != null ? " (refunded)" : "");
         return new Result(order, saved, false, refunded);
+    }
+
+    /** One SKU of a proposed cancellation. */
+    public record PreviewLine(String sku, String name, int units, BigDecimal credit) {}
+
+    /**
+     * @param wholeOrder true when nothing would be left to deliver: the order is cancelled, with its full refund
+     * @param credit     what the cancelled units are worth (null for a whole order)
+     * @param refunded   true when the credit goes back as money; false for cash on delivery not yet collected,
+     *                   where the amount due at the door goes down instead
+     */
+    public record Preview(String orderId, long orderVersion, boolean wholeOrder, List<PreviewLine> lines,
+                          BigDecimal credit, String currency, boolean refunded) {}
+
+    /**
+     * Checks a cancellation as cancelItems() would, without making it: for the assistant's proposals, which the
+     * customer confirms through POST /api/orders/{id}/cancel-items with this order version (checked again there).
+     */
+    @Transactional(readOnly = true)
+    public Preview preview(String orderId, CancelItems request) {
+        Order order = orderId == null ? null : orderAccess.findVisible(orderId);
+        if (order == null) {
+            throw new OrderNotFoundException(orderId);
+        }
+        Map<String, Integer> wanted = wanted(request);
+        if (request.reason() != null && request.reason().trim().length() > 500) {
+            throw new InvalidOrderException("reason must be at most 500 characters");
+        }
+        requireCancellableInPart(order);
+        Map<OrderItem, Integer> picked = pick(order, wanted);
+        int unitsLeft = order.getItems().stream().mapToInt(OrderItem::getActiveQuantity).sum()
+                - picked.values().stream().mapToInt(Integer::intValue).sum();
+
+        Map<Long, ReturnService.Credited> credited = returnService.credited(order);
+        Map<String, PreviewLine> lines = new LinkedHashMap<>();
+        BigDecimal total = Money.ZERO;
+        for (Map.Entry<OrderItem, Integer> e : picked.entrySet()) {
+            OrderItem line = e.getKey();
+            CreditNoteLine credit = ReturnService.creditForUnits(line, e.getValue(),
+                    credited.getOrDefault(line.getId(), ReturnService.Credited.NONE));
+            credited.merge(line.getId(), ReturnService.Credited.of(credit), ReturnService.Credited::plus);
+            BigDecimal value = credit.getTaxableValue().add(credit.getCgstAmount()).add(credit.getSgstAmount())
+                    .add(credit.getIgstAmount());
+            total = total.add(value);
+            lines.merge(line.getSku(), new PreviewLine(line.getSku(), line.getProductName(), e.getValue(), value),
+                    (a, b) -> new PreviewLine(a.sku(), a.name(), a.units() + b.units(), a.credit().add(b.credit())));
+        }
+        boolean whole = unitsLeft == 0;
+        return new Preview(orderId, order.getVersion() == null ? 0 : order.getVersion(), whole, List.copyOf(lines.values()),
+                whole ? null : total, order.getCurrency(), PaymentGatewayService.isCharged(order));
+    }
+
+    private static Map<String, Integer> wanted(CancelItems request) {
+        if (request == null || request.items() == null || request.items().isEmpty()) {
+            throw new InvalidOrderException("Choose at least one item to cancel");
+        }
+        Map<String, Integer> wanted = new LinkedHashMap<>();
+        for (CancelLine line : request.items()) {
+            if (line == null || line.sku() == null || line.quantity() == null || line.quantity() < 1) {
+                throw new InvalidOrderException("Every cancelled item needs a sku and a quantity of at least 1");
+            }
+            wanted.merge(line.sku(), line.quantity(), Integer::sum);
+        }
+        return wanted;
+    }
+
+    private static void requireCancellableInPart(Order order) {
+        if (!CANCELLABLE_IN_PART.contains(order.getStatus())) {
+            throw new InvalidOrderStateException(order.getStatus().isCancellable()
+                    ? "Order " + order.getOrderId() + " is still being processed. Try again in a minute."
+                    : "Order " + order.getOrderId() + " is " + order.getStatus()
+                            + ": items can only be cancelled before it leaves the warehouse");
+        }
+    }
+
+    /** The same SKU can be on several lines; units come off them in order */
+    private static Map<OrderItem, Integer> pick(Order order, Map<String, Integer> wanted) {
+        Map<OrderItem, Integer> picked = new LinkedHashMap<>();
+        wanted.forEach((sku, quantity) -> {
+            int left = quantity;
+            for (OrderItem line : order.getItems()) {
+                if (left == 0 || !line.getSku().equals(sku)) {
+                    continue;
+                }
+                int now = Math.min(line.getActiveQuantity(), left);
+                if (now > 0) {
+                    picked.put(line, now);
+                    left -= now;
+                }
+            }
+            if (left > 0) {
+                throw new InvalidOrderException("Only " + (quantity - left) + " of " + sku
+                        + " on order " + order.getOrderId() + " can still be cancelled");
+            }
+        });
+        return picked;
     }
 
     private String reason(String given) {

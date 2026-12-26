@@ -1,0 +1,785 @@
+// Order Integration Platform: database schema (PostgreSQL 15 + PostGIS)
+// Generated from the live database after Flyway V29. Open in dbdiagram.io, drawDB or ChartDB.
+// Not listed: flyway_schema_history (Flyway) and spatial_ref_sys (PostGIS).
+
+Project order_integration_platform {
+  database_type: 'PostgreSQL'
+}
+
+Table app_users {
+  user_id varchar(255) [pk]
+  full_name varchar(255) [not null]
+  email varchar(255)
+  phone varchar(32)
+  tier varchar(32) [not null, default: 'STANDARD']
+  active boolean [not null, default: true]
+  created_at timestamp [not null, default: `now()`]
+  keycloak_subject varchar(255)
+  deactivated_at timestamp
+  deactivated_by varchar(255)
+  deactivated_reason varchar(500)
+  home_warehouse_id bigint
+}
+
+Table audit_logs {
+  id bigint [pk, increment]
+  action varchar(255) [not null]
+  details varchar(1000)
+  order_id varchar(255) [not null]
+  "status" varchar(255) [not null]
+  "timestamp" timestamp [not null]
+}
+
+Table camel_messageprocessed {
+  processorname varchar(255) [not null]
+  messageid varchar(100) [not null]
+  createdat timestamp
+  indexes {
+    (processorname, messageid) [pk]
+  }
+}
+
+Table cart_items {
+  cart_id bigint [not null]
+  sku varchar(64) [not null]
+  quantity integer [not null]
+  price_seen "numeric(12,2)" [not null]
+  added_at timestamp [not null, default: `now()`]
+  indexes {
+    (cart_id, sku) [pk]
+  }
+}
+
+Table carts {
+  cart_id bigint [pk, increment]
+  customer_id varchar(255) [not null]
+  "status" varchar(10) [not null, default: 'ACTIVE']
+  created_at timestamp [not null, default: `now()`]
+  updated_at timestamp [not null, default: `now()`]
+  reminders_sent integer [not null, default: 0]
+  last_reminded_at timestamp
+  checked_at timestamp
+  reminder_coupon varchar(30)
+  closed_at timestamp
+  order_id varchar(255)
+}
+
+Table categories {
+  category_id bigint [pk, increment]
+  slug varchar(80) [not null, unique]
+  "name" varchar(120) [not null]
+  parent_id bigint
+  sort_order integer [not null, default: 0]
+  active boolean [not null, default: true]
+  created_at timestamp [not null, default: `now()`]
+  gst_rule varchar(20)
+}
+
+Table category_spec_keys {
+  category_id bigint [not null]
+  "name" varchar(60) [not null]
+  "position" integer [not null, default: 0]
+  indexes {
+    (category_id, name) [pk]
+  }
+}
+
+Table coupon_targets {
+  target_id bigint [pk, increment]
+  coupon_code varchar(30) [not null]
+  sku varchar(64)
+  category_id bigint
+}
+
+Table coupons {
+  code varchar(30) [pk]
+  description varchar(200) [not null]
+  discount_type varchar(10) [not null]
+  discount_value "numeric(12,2)" [not null]
+  max_discount "numeric(12,2)"
+  min_order_value "numeric(12,2)" [not null, default: 0]
+  starts_at timestamp
+  ends_at timestamp
+  usage_limit integer
+  per_customer_limit integer [not null, default: 1]
+  first_order_only boolean [not null, default: false]
+  active boolean [not null, default: true]
+  created_at timestamp [not null, default: `now()`]
+  created_by varchar(255)
+  updated_at timestamp
+  updated_by varchar(64)
+  customer_id varchar(255)
+}
+
+Table credit_note_lines {
+  id bigint [pk, increment]
+  credit_note_number varchar(16) [not null]
+  order_item_id bigint [not null]
+  quantity integer [not null]
+  taxable_value "numeric(12,2)" [not null]
+  cgst_amount "numeric(12,2)" [not null]
+  sgst_amount "numeric(12,2)" [not null]
+  igst_amount "numeric(12,2)" [not null]
+}
+
+Table credit_notes {
+  credit_note_number varchar(16) [pk]
+  order_id varchar(255) [not null]
+  return_id varchar(40)
+  kind varchar(12) [not null]
+  currency varchar(3) [not null]
+  taxable_value "numeric(12,2)" [not null]
+  cgst_amount "numeric(12,2)" [not null]
+  sgst_amount "numeric(12,2)" [not null]
+  igst_amount "numeric(12,2)" [not null]
+  total "numeric(12,2)" [not null]
+  reason varchar(500)
+  payment_id bigint
+  issued_by varchar(255) [not null]
+  issued_at timestamp [not null]
+}
+
+Table customer_addresses {
+  address_id bigint [pk, increment]
+  user_id varchar(255) [not null]
+  "label" varchar(64)
+  recipient_name varchar(255) [not null]
+  recipient_phone varchar(32) [not null]
+  address_line1 varchar(255) [not null]
+  address_line2 varchar(255)
+  city varchar(255) [not null]
+  state_region varchar(255)
+  postal_code varchar(255) [not null]
+  country varchar(255) [not null]
+  is_default boolean [not null, default: false]
+  created_at timestamp [not null, default: `now()`]
+}
+
+Table customer_notifications {
+  id varchar(36) [pk]
+  order_id varchar(255)
+  customer_id varchar(255)
+  subject varchar(500) [not null]
+  "text" text
+  secret boolean [not null, default: false]
+  "status" varchar(20) [not null]
+  attempts integer [not null, default: 0]
+  last_error text
+  created_at timestamp [not null]
+  next_attempt_at timestamp [not null]
+  claimed_at timestamp
+  sent_at timestamp
+  recipient_email varchar(320)
+}
+
+Table dead_letter_events {
+  id bigint [pk, increment]
+  error_message text
+  exception_class varchar(255)
+  failed_at timestamp [not null]
+  order_id varchar(255)
+  payload text [not null]
+  redelivery_attempts integer
+  replayed boolean [not null]
+  replayed_at timestamp
+  topic varchar(255) [not null]
+  replayed_by varchar(255)
+  dismissed_at timestamp
+  dismissed_by varchar(255)
+  dismiss_note varchar(500)
+}
+
+Table delivery_assignments {
+  assignment_id bigint [pk, increment]
+  order_id varchar(255) [not null]
+  delivery_user_id varchar(255) [not null]
+  "status" varchar(32) [not null]
+  attempt_number integer [not null, default: 1]
+  assigned_at timestamp [not null, default: `now()`]
+  picked_up_at timestamp
+  delivered_at timestamp
+  failed_at timestamp
+  failure_reason varchar(255)
+  delivery_code_hash varchar(255)
+  code_attempts integer [not null, default: 0]
+  pay_amount "numeric(10,2)"
+  nearby_notified_at timestamp
+}
+
+Table delivery_ratings {
+  order_id varchar(255) [pk]
+  assignment_id bigint [not null]
+  delivery_user_id varchar(255) [not null]
+  customer_id varchar(255) [not null]
+  rating smallint [not null]
+  comment varchar(500)
+  created_at timestamp [not null]
+  updated_at timestamp [not null]
+}
+
+Table document_sequences {
+  series varchar(8) [not null]
+  financial_year char(5) [not null]
+  last_number bigint [not null]
+  indexes {
+    (series, financial_year) [pk]
+  }
+}
+
+Table driver_location_trail {
+  point_id bigint [pk, increment]
+  driver_id varchar(255) [not null]
+  "location" "geography(Point,4326)" [not null]
+  accuracy_m "numeric(7,1)"
+  recorded_at timestamp [not null]
+  received_at timestamp [not null, default: `now()`]
+}
+
+Table driver_locations {
+  driver_id varchar(255) [pk]
+  "location" "geography(Point,4326)" [not null]
+  accuracy_m "numeric(7,1)"
+  speed_mps "numeric(6,2)"
+  heading_deg "numeric(5,1)"
+  recorded_at timestamp [not null]
+  received_at timestamp [not null, default: `now()`]
+}
+
+Table fulfillment_aggregation {
+  id varchar(255) [pk]
+  exchange bytea [not null]
+  version bigint [not null]
+}
+
+Table fulfillment_aggregation_completed {
+  id varchar(255) [pk]
+  exchange bytea [not null]
+  version bigint [not null]
+}
+
+Table gift_card_attempts {
+  attempt_id bigint [pk, increment]
+  customer_id varchar(255) [not null]
+  success boolean [not null]
+  created_at timestamp [not null, default: `now()`]
+}
+
+Table gift_cards {
+  gift_card_id bigint [pk, increment]
+  code_hash varchar(64) [not null, unique]
+  last_four varchar(4) [not null]
+  amount "numeric(12,2)" [not null]
+  currency varchar(3) [not null, default: 'INR']
+  batch_label varchar(80)
+  expires_at timestamp [not null]
+  "status" varchar(10) [not null, default: 'ACTIVE']
+  redeemed_by varchar(255)
+  redeemed_at timestamp
+  voided_by varchar(255)
+  voided_at timestamp
+  void_reason varchar(200)
+  created_by varchar(255)
+  created_at timestamp [not null, default: `now()`]
+}
+
+Table inventory {
+  sku varchar(64) [pk]
+  available_quantity integer [not null]
+  reserved_quantity integer [not null]
+  product_name varchar(255)
+  unit_price "numeric(12,2)"
+  hsn_code varchar(8)
+  gst_rate "numeric(5,2)" [not null, default: 18]
+  active boolean [not null, default: true]
+  reorder_level integer [not null, default: 0]
+  catalog_version integer [not null, default: 0]
+  updated_at timestamp
+  updated_by varchar(255)
+  description text
+  category_id bigint
+  brand varchar(80)
+  max_per_order integer
+  rating_avg "numeric(3,2)" [not null, default: 0]
+  rating_count integer [not null, default: 0]
+  created_at timestamp [not null, default: `now()`]
+  search_vector tsvector
+  search_text text
+}
+
+Table order_changes {
+  change_id bigint [pk, increment]
+  order_id varchar(255) [not null]
+  kind varchar(16) [not null]
+  before_value varchar(1000)
+  after_value varchar(1000) [not null]
+  amount "numeric(12,2)"
+  "note" varchar(500)
+  changed_by varchar(255) [not null]
+  by_staff boolean [not null, default: false]
+  created_at timestamp [not null, default: `now()`]
+}
+
+Table order_items {
+  id bigint [pk, increment]
+  price "numeric(12,2)" [not null]
+  quantity integer [not null]
+  sku varchar(255)
+  order_id varchar(255)
+  product_name varchar(255)
+  hsn_code varchar(8)
+  gst_rate "numeric(5,2)" [not null, default: 0]
+  taxable_value "numeric(12,2)" [not null]
+  cgst_amount "numeric(12,2)" [not null, default: 0]
+  sgst_amount "numeric(12,2)" [not null, default: 0]
+  igst_amount "numeric(12,2)" [not null, default: 0]
+  line_total "numeric(12,2)" [not null]
+  discount "numeric(12,2)" [not null, default: 0]
+  cancelled_quantity integer [not null, default: 0]
+  added_at timestamp
+}
+
+Table orders {
+  order_id varchar(255) [pk]
+  created_at timestamp
+  customer_id varchar(255) [not null]
+  order_type varchar(255)
+  "status" varchar(255)
+  total "numeric(12,2)" [not null]
+  carrier varchar(255)
+  fraud_score double
+  fraud_status varchar(255)
+  shipping_cost "numeric(12,2)"
+  tracking_number varchar(255)
+  payment_transaction_id varchar(255)
+  payment_gateway varchar(255)
+  refunded_at timestamp
+  invoice_number varchar(255)
+  invoice_date date
+  deleted_at timestamp
+  recipient_name varchar(255)
+  recipient_phone varchar(32)
+  address_line1 varchar(255)
+  address_line2 varchar(255)
+  city varchar(255)
+  state_region varchar(255)
+  postal_code varchar(255)
+  country varchar(255)
+  status_changed_at timestamp [not null]
+  recovery_attempts integer [not null, default: 0]
+  last_recovery_at timestamp
+  external_reference varchar(255)
+  saga_id varchar(255)
+  currency varchar(3) [not null, default: 'INR']
+  subtotal "numeric(12,2)" [not null]
+  cgst_total "numeric(12,2)" [not null, default: 0]
+  sgst_total "numeric(12,2)" [not null, default: 0]
+  igst_total "numeric(12,2)" [not null, default: 0]
+  tax_total "numeric(12,2)" [not null, default: 0]
+  place_of_supply varchar(2)
+  seller_gstin varchar(15)
+  refunded_total "numeric(12,2)" [not null, default: 0]
+  delivered_at timestamp
+  return_status varchar(10) [not null, default: 'NONE']
+  coupon_code varchar(30)
+  discount_total "numeric(12,2)" [not null, default: 0]
+  payment_method varchar(10) [not null, default: 'PREPAID']
+  delivery_date date
+  delivery_window varchar(10)
+  cancelled_total "numeric(12,2)" [not null, default: 0]
+  version bigint [not null, default: 0]
+  wallet_amount "numeric(12,2)" [not null, default: 0]
+  wallet_refunded "numeric(12,2)" [not null, default: 0]
+  warehouse_id bigint
+}
+
+Table outbox_events {
+  id varchar(255) [pk]
+  created_at timestamp
+  event_type varchar(255) [not null]
+  order_id varchar(255) [not null]
+  payload text [not null]
+  published_at timestamp
+  "status" varchar(255) [not null]
+  claimed_at timestamp
+}
+
+Table payment_transactions {
+  payment_id bigint [pk, increment]
+  order_id varchar(255) [not null]
+  kind varchar(16) [not null]
+  gateway varchar(32)
+  transaction_id varchar(255) [not null]
+  amount "numeric(12,2)" [not null]
+  created_at timestamp [not null, default: `now()`]
+  currency varchar(3) [not null]
+}
+
+Table pin_codes {
+  pin char(6) [pk]
+  district varchar(100) [not null]
+  state_code char(2) [not null]
+  state_name varchar(100) [not null]
+  centre "geography(Point,4326)"
+}
+
+Table product_images {
+  image_id bigint [pk, increment]
+  sku varchar(64) [not null]
+  large_key varchar(255) [not null, unique]
+  thumb_key varchar(255) [not null, unique]
+  "position" integer [not null]
+  alt_text varchar(200)
+  width integer [not null]
+  height integer [not null]
+  size_bytes integer [not null]
+  uploaded_by varchar(255) [not null]
+  uploaded_at timestamp [not null, default: `now()`]
+}
+
+Table product_prices {
+  id bigint [pk, increment]
+  sku varchar(64) [not null]
+  unit_price "numeric(12,2)" [not null]
+  gst_rate "numeric(5,2)" [not null]
+  effective_from timestamp [not null]
+  applied_at timestamp
+  cancelled_at timestamp
+  reason varchar(500)
+  created_by varchar(255) [not null]
+  created_at timestamp [not null]
+}
+
+Table product_specs {
+  sku varchar(64) [not null]
+  "name" varchar(60) [not null]
+  "value" varchar(200) [not null]
+  "position" integer [not null, default: 0]
+  indexes {
+    (sku, name) [pk]
+  }
+}
+
+Table promotions {
+  promotion_id bigint [pk, increment]
+  title varchar(80) [not null]
+  message varchar(200)
+  call_to_action varchar(30)
+  theme varchar(10) [not null, default: 'BLUE']
+  image_key varchar(255) [unique]
+  image_alt varchar(200)
+  target_type varchar(10) [not null]
+  sku varchar(64)
+  category_id bigint
+  coupon_code varchar(30)
+  starts_at timestamp
+  ends_at timestamp
+  priority integer [not null, default: 0]
+  active boolean [not null, default: true]
+  impressions bigint [not null, default: 0]
+  clicks bigint [not null, default: 0]
+  created_at timestamp [not null, default: `now()`]
+  created_by varchar(255)
+  updated_at timestamp [not null, default: `now()`]
+  updated_by varchar(255)
+}
+
+Table public_holidays {
+  holiday_id bigint [pk, increment]
+  day date [not null]
+  "name" varchar(100) [not null]
+  state_code char(2)
+  created_at timestamp [not null, default: `now()`]
+  created_by varchar(255)
+}
+
+Table return_items {
+  id bigint [pk, increment]
+  return_id varchar(40) [not null]
+  order_item_id bigint [not null]
+  sku varchar(255) [not null]
+  quantity integer [not null]
+  item_condition varchar(10)
+}
+
+Table return_pickups {
+  pickup_id bigint [pk, increment]
+  return_id varchar(40) [not null]
+  delivery_user_id varchar(255) [not null]
+  "status" varchar(16) [not null]
+  attempt_number integer [not null]
+  assigned_at timestamp [not null]
+  started_at timestamp
+  collected_at timestamp
+  failed_at timestamp
+  failure_reason varchar(255)
+  code_hash varchar(64)
+  code_attempts integer [not null, default: 0]
+  pay_amount "numeric(10,2)"
+}
+
+Table return_requests {
+  return_id varchar(40) [pk]
+  order_id varchar(255) [not null]
+  customer_id varchar(255) [not null]
+  "status" varchar(12) [not null]
+  reason varchar(500) [not null]
+  requested_at timestamp [not null]
+  decided_at timestamp
+  decided_by varchar(255)
+  decision_note varchar(500)
+  received_at timestamp
+  received_by varchar(255)
+  picked_up_at timestamp
+  picked_up_by varchar(255)
+}
+
+Table reviews {
+  review_id bigint [pk, increment]
+  sku varchar(64) [not null]
+  customer_id varchar(255) [not null]
+  order_id varchar(255) [not null]
+  rating smallint [not null]
+  title varchar(120)
+  body varchar(2000)
+  "status" varchar(10) [not null]
+  created_at timestamp [not null, default: `now()`]
+  updated_at timestamp
+  decided_at timestamp
+  decided_by varchar(255)
+  decision_note varchar(500)
+}
+
+Table stock_movements {
+  id bigint [pk, increment]
+  sku varchar(64) [not null]
+  movement_type varchar(20) [not null]
+  available_change integer [not null]
+  reserved_change integer [not null]
+  available_after integer [not null]
+  reserved_after integer [not null]
+  order_id varchar(255)
+  reason varchar(500)
+  created_by varchar(255) [not null]
+  created_at timestamp [not null]
+  warehouse_id bigint [not null]
+}
+
+Table user_profiles {
+  user_id varchar(255) [pk]
+  photo_key varchar(300)
+  photo_updated_at timestamp
+  date_of_birth date
+  gender varchar(20)
+  vehicle_type varchar(10)
+  vehicle_number varchar(12)
+  licence_number varchar(16)
+  emergency_contact_name varchar(100)
+  emergency_contact_phone varchar(20)
+  upi_id varchar(100)
+  job_title varchar(100)
+  department varchar(100)
+  updated_at timestamp [not null]
+  cart_reminders boolean [not null, default: true]
+}
+
+Table user_roles {
+  user_id varchar(255) [not null]
+  role varchar(32) [not null]
+  indexes {
+    (user_id, role) [pk]
+  }
+}
+
+Table wallet_transactions {
+  wallet_txn_id bigint [pk, increment]
+  customer_id varchar(255) [not null]
+  kind varchar(16) [not null]
+  amount "numeric(12,2)" [not null]
+  balance_after "numeric(12,2)" [not null]
+  reference varchar(32) [not null, unique]
+  order_id varchar(255)
+  gift_card_id bigint
+  "note" varchar(200)
+  created_by varchar(255)
+  created_at timestamp [not null, default: `now()`]
+}
+
+Table wallets {
+  customer_id varchar(255) [pk]
+  balance "numeric(12,2)" [not null, default: 0]
+  currency varchar(3) [not null, default: 'INR']
+  updated_at timestamp [not null, default: `now()`]
+}
+
+Table warehouse_stock {
+  warehouse_id bigint [not null]
+  sku varchar(64) [not null]
+  available_quantity integer [not null, default: 0]
+  reserved_quantity integer [not null, default: 0]
+  reorder_level integer [not null, default: 0]
+  indexes {
+    (warehouse_id, sku) [pk]
+  }
+}
+
+Table warehouses {
+  warehouse_id bigint [pk, increment]
+  code varchar(10) [not null, unique]
+  "name" varchar(100) [not null]
+  address varchar(300) [not null]
+  pin char(6) [not null]
+  state_code char(2) [not null]
+  gstin char(15) [not null]
+  "location" "geography(Point,4326)" [not null]
+  invoice_prefix varchar(3) [not null, unique]
+  credit_note_prefix varchar(3) [not null, unique]
+  cutoff_time time [not null, default: '14:00:00']
+  active boolean [not null, default: true]
+  is_default boolean [not null, default: false]
+  created_at timestamp [not null, default: `now()`]
+}
+
+Table wishlist_items {
+  customer_id varchar(255) [not null]
+  sku varchar(64) [not null]
+  created_at timestamp [not null, default: `now()`]
+  notify_when_available boolean [not null, default: false]
+  notified_at timestamp
+  indexes {
+    (customer_id, sku) [pk]
+  }
+}
+
+// Relations: many (>) to one
+Ref: order_items.order_id > orders.order_id
+Ref: orders.coupon_code > coupons.code
+Ref: orders.customer_id > app_users.user_id
+Ref: orders.warehouse_id > warehouses.warehouse_id
+Ref: inventory.category_id > categories.category_id
+Ref: app_users.home_warehouse_id > warehouses.warehouse_id
+Ref: user_roles.user_id > app_users.user_id
+Ref: customer_addresses.user_id > app_users.user_id
+Ref: delivery_assignments.delivery_user_id > app_users.user_id
+Ref: delivery_assignments.order_id > orders.order_id
+Ref: payment_transactions.order_id > orders.order_id
+Ref: product_prices.sku > inventory.sku
+Ref: stock_movements.sku > inventory.sku
+Ref: stock_movements.warehouse_id > warehouses.warehouse_id
+Ref: return_requests.order_id > orders.order_id
+Ref: return_items.order_item_id > order_items.id
+Ref: return_items.return_id > return_requests.return_id
+Ref: credit_notes.order_id > orders.order_id
+Ref: credit_notes.payment_id > payment_transactions.payment_id
+Ref: credit_notes.return_id > return_requests.return_id
+Ref: credit_note_lines.credit_note_number > credit_notes.credit_note_number
+Ref: credit_note_lines.order_item_id > order_items.id
+Ref: return_pickups.delivery_user_id > app_users.user_id
+Ref: return_pickups.return_id > return_requests.return_id
+Ref: categories.parent_id > categories.category_id
+Ref: product_images.sku > inventory.sku
+Ref: product_specs.sku > inventory.sku
+Ref: category_spec_keys.category_id > categories.category_id
+Ref: reviews.customer_id > app_users.user_id
+Ref: reviews.order_id > orders.order_id
+Ref: reviews.sku > inventory.sku
+Ref: wishlist_items.customer_id > app_users.user_id
+Ref: wishlist_items.sku > inventory.sku
+Ref: coupons.customer_id > app_users.user_id
+Ref: delivery_ratings.assignment_id > delivery_assignments.assignment_id
+Ref: delivery_ratings.delivery_user_id > app_users.user_id
+Ref: delivery_ratings.order_id > orders.order_id
+Ref: user_profiles.user_id > app_users.user_id
+Ref: coupon_targets.category_id > categories.category_id
+Ref: coupon_targets.coupon_code > coupons.code
+Ref: coupon_targets.sku > inventory.sku
+Ref: promotions.category_id > categories.category_id
+Ref: promotions.coupon_code > coupons.code
+Ref: promotions.sku > inventory.sku
+Ref: wallets.customer_id > app_users.user_id
+Ref: wallet_transactions.customer_id > wallets.customer_id
+Ref: wallet_transactions.gift_card_id > gift_cards.gift_card_id
+Ref: wallet_transactions.order_id > orders.order_id
+Ref: gift_cards.redeemed_by > app_users.user_id
+Ref: order_changes.order_id > orders.order_id
+Ref: carts.customer_id > app_users.user_id
+Ref: carts.order_id > orders.order_id
+Ref: cart_items.cart_id > carts.cart_id
+Ref: cart_items.sku > inventory.sku
+Ref: driver_locations.driver_id > app_users.user_id
+Ref: driver_location_trail.driver_id > app_users.user_id
+Ref: warehouse_stock.sku > inventory.sku
+Ref: warehouse_stock.warehouse_id > warehouses.warehouse_id
+
+TableGroup users_and_accounts {
+  app_users
+  user_roles
+  user_profiles
+  customer_addresses
+  audit_logs
+}
+
+TableGroup catalogue {
+  inventory
+  categories
+  category_spec_keys
+  product_prices
+  product_images
+  product_specs
+  reviews
+  wishlist_items
+}
+
+TableGroup warehouses_and_stock {
+  warehouses
+  warehouse_stock
+  stock_movements
+}
+
+TableGroup orders {
+  orders
+  order_items
+  order_changes
+  payment_transactions
+  outbox_events
+  customer_notifications
+  dead_letter_events
+  document_sequences
+}
+
+TableGroup checkout_and_promotions {
+  coupons
+  coupon_targets
+  promotions
+  carts
+  cart_items
+  public_holidays
+  pin_codes
+}
+
+TableGroup wallet_and_gift_cards {
+  wallets
+  wallet_transactions
+  gift_cards
+  gift_card_attempts
+}
+
+TableGroup delivery_and_tracking {
+  delivery_assignments
+  delivery_ratings
+  driver_locations
+  driver_location_trail
+}
+
+TableGroup returns_and_credit_notes {
+  return_requests
+  return_items
+  return_pickups
+  credit_notes
+  credit_note_lines
+}
+
+TableGroup camel_infrastructure {
+  camel_messageprocessed
+  fulfillment_aggregation
+  fulfillment_aggregation_completed
+}

@@ -105,10 +105,84 @@ public class ReturnService {
             throw new OrderNotFoundException(request.orderId());
         }
         String reason = requireText(request.reason(), "reason");
-        if (request.items() == null || request.items().isEmpty()) {
-            throw new InvalidOrderException("Choose at least one item to return");
-        }
+        Map<String, Integer> wanted = wanted(request);
         Order order = orderStateService.lock(request.orderId());
+        requireWindowOpen(order);
+        List<ReturnItem> items = pick(order, wanted, taken(order));
+
+        ReturnRequest saved = returns.save(new ReturnRequest(order.getOrderId(), order.getCustomerId(), reason, items));
+        tell(order, "We received your return request for order " + order.getOrderId(),
+                "We received your request to return " + describe(items) + " from order " + order.getOrderId()
+                        + " (" + saved.getReturnId() + "). We will let you know when it is approved.");
+        log.info("[RETURNS] {} requested {} for order {}", saved.getCustomerId(), saved.getReturnId(), order.getOrderId());
+        return saved;
+    }
+
+    /** Units of one SKU of an order that can still be sent back. */
+    public record Returnable(String sku, String name, int units) {}
+
+    /**
+     * @param open        whether a return can be requested now
+     * @param reason      why not, when it cannot
+     * @param windowCloses the last moment a return can be requested, or null when the order is not delivered
+     */
+    public record Eligibility(String orderId, OrderStatus status, boolean open, String reason,
+                              LocalDateTime windowCloses, List<Returnable> items) {}
+
+    /** What of a delivered order can still be returned, by the same rules as request(). Changes nothing. */
+    @Transactional(readOnly = true)
+    public Eligibility eligibility(String orderId) {
+        Order order = orderId == null ? null : orderAccess.findVisible(orderId);
+        if (order == null) {
+            throw new OrderNotFoundException(orderId);
+        }
+        LocalDateTime closes = order.getDeliveredAt() == null ? null : order.getDeliveredAt().plusDays(windowDays);
+        try {
+            requireWindowOpen(order);
+        } catch (InvalidOrderStateException e) {
+            return new Eligibility(orderId, order.getStatus(), false, e.getMessage(), closes, List.of());
+        }
+        Map<Long, Integer> taken = taken(order);
+        Map<String, Returnable> left = new LinkedHashMap<>();
+        for (OrderItem line : order.getItems()) {
+            int free = line.getActiveQuantity() - taken.getOrDefault(line.getId(), 0);
+            if (free > 0) {
+                left.merge(line.getSku(), new Returnable(line.getSku(), line.getProductName(), free),
+                        (a, b) -> new Returnable(a.sku(), a.name(), a.units() + b.units()));
+            }
+        }
+        boolean any = !left.isEmpty();
+        return new Eligibility(orderId, order.getStatus(), any, any ? null : "Every item of this order is already being returned",
+                closes, List.copyOf(left.values()));
+    }
+
+    /**
+     * Checks a return as request() would, without saving it: for the assistant's proposals, which the
+     * customer confirms through POST /api/returns (checked again there).
+     *
+     * @return the units that would be returned
+     */
+    @Transactional(readOnly = true)
+    public List<Returnable> preview(NewReturn request) {
+        Order order = request.orderId() == null ? null : orderAccess.findVisible(request.orderId());
+        if (order == null) {
+            throw new OrderNotFoundException(request.orderId());
+        }
+        requireText(request.reason(), "reason");
+        Map<String, Integer> wanted = wanted(request);
+        requireWindowOpen(order);
+        List<ReturnItem> items = pick(order, wanted, taken(order));
+        Map<String, Returnable> bySku = new LinkedHashMap<>();
+        for (ReturnItem item : items) {
+            String name = order.getItems().stream().filter(l -> l.getId().equals(item.getOrderItemId()))
+                    .map(OrderItem::getProductName).findFirst().orElse(item.getSku());
+            bySku.merge(item.getSku(), new Returnable(item.getSku(), name, item.getQuantity()),
+                    (a, b) -> new Returnable(a.sku(), a.name(), a.units() + b.units()));
+        }
+        return List.copyOf(bySku.values());
+    }
+
+    private void requireWindowOpen(Order order) {
         if (order.getStatus() != OrderStatus.DELIVERED || order.getDeliveredAt() == null) {
             throw new InvalidOrderStateException("Only a delivered order can be returned; order "
                     + order.getOrderId() + " is " + order.getStatus());
@@ -118,15 +192,23 @@ public class ReturnService {
             throw new InvalidOrderStateException("The " + windowDays + "-day return window for order "
                     + order.getOrderId() + " closed on " + closes.toLocalDate());
         }
+    }
 
-        // Units of each line already in a return that was not rejected
+    /** Units of each line already in a return that was not rejected */
+    private Map<Long, Integer> taken(Order order) {
         Map<Long, Integer> taken = new HashMap<>();
         for (ReturnRequest earlier : returns.findByOrderIdOrderByRequestedAt(order.getOrderId())) {
             if (earlier.isLive()) {
                 earlier.getItems().forEach(i -> taken.merge(i.getOrderItemId(), i.getQuantity(), Integer::sum));
             }
         }
+        return taken;
+    }
 
+    private static Map<String, Integer> wanted(NewReturn request) {
+        if (request.items() == null || request.items().isEmpty()) {
+            throw new InvalidOrderException("Choose at least one item to return");
+        }
         Map<String, Integer> wanted = new LinkedHashMap<>();
         for (ReturnLine line : request.items()) {
             if (line == null || line.sku() == null || line.quantity() == null || line.quantity() < 1) {
@@ -134,8 +216,11 @@ public class ReturnService {
             }
             wanted.merge(line.sku(), line.quantity(), Integer::sum);
         }
+        return wanted;
+    }
 
-        // The same SKU can be on several lines; units are taken from them in order
+    /** The same SKU can be on several lines; units are taken from them in order */
+    private static List<ReturnItem> pick(Order order, Map<String, Integer> wanted, Map<Long, Integer> taken) {
         List<ReturnItem> items = new ArrayList<>();
         wanted.forEach((sku, quantity) -> {
             int left = quantity;
@@ -155,13 +240,7 @@ public class ReturnService {
                         + " on order " + order.getOrderId() + " can still be returned");
             }
         });
-
-        ReturnRequest saved = returns.save(new ReturnRequest(order.getOrderId(), order.getCustomerId(), reason, items));
-        tell(order, "We received your return request for order " + order.getOrderId(),
-                "We received your request to return " + describe(items) + " from order " + order.getOrderId()
-                        + " (" + saved.getReturnId() + "). We will let you know when it is approved.");
-        log.info("[RETURNS] {} requested {} for order {}", saved.getCustomerId(), saved.getReturnId(), order.getOrderId());
-        return saved;
+        return items;
     }
 
     @Transactional(readOnly = true)
